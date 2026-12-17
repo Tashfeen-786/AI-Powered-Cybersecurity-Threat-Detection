@@ -1,0 +1,9 @@
+event_id,user_id,failed_login_count,login_frequency,source_category,outcome
+SIM-LOGIN-001,demo-user-2,0,1,synthetic-private-range,success
+SIM-LOGIN-002,demo-user-3,1,2,synthetic-private-range,success
+SIM-LOGIN-003,demo-user-1,0,1,synthetic-private-range,success
+SIM-LOGIN-004,demo-user-2,2,3,synthetic-private-range,success
+SIM-LOGIN-005,demo-user-3,7,18,synthetic-private-range,denied
+SIM-LOGIN-006,demo-user-1,11,27,synthetic-private-range,denied
+SIM-LOGIN-007,demo-user-2,1,4,synthetic-private-range,success
+SIM-LOGIN-008,demo-user-3,0,1,synthetic-private-range,success

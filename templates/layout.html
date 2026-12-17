@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Threat Detection{% endblock %} · Aegis AI</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body class="{% block body_class %}app-body{% endblock %}">
+{% if identity %}
+<div class="app-frame">
+  <aside class="sidebar">
+    <a href="{{ url_for('dashboard') }}" class="brand"><span class="brand-mark">⌁</span><span><b>AEGIS</b><small>AI SECURITY OPS</small></span></a>
+    <div class="workspace-chip"><span class="pulse-dot"></span> LOCAL DEFENSIVE LAB</div>
+    <nav class="side-nav" aria-label="Primary navigation">
+      <a class="nav-label">MONITOR</a>
+      <a href="{{ url_for('dashboard') }}" class="nav-item {% if request.endpoint=='dashboard' %}active{% endif %}"><span>◈</span> Overview</a>
+      <a href="{{ url_for('alerts') }}" class="nav-item {% if request.endpoint in ['alerts','alert_detail'] %}active{% endif %}"><span>!</span> Security alerts {% if identity.guest %}<i class="nav-count">DEMO</i>{% endif %}</a>
+      <a href="{{ url_for('anomaly') }}" class="nav-item {% if request.endpoint=='anomaly' %}active{% endif %}"><span>◌</span> Anomaly watch</a>
+      <a class="nav-label">ANALYZE</a>
+      <a href="{{ url_for('datasets') }}" class="nav-item {% if request.endpoint=='datasets' %}active{% endif %}"><span>▦</span> Datasets</a>
+      <a href="{{ url_for('preprocessing') }}" class="nav-item {% if request.endpoint=='preprocessing' %}active{% endif %}"><span>⌘</span> Preprocessing</a>
+      <a href="{{ url_for('models_page') }}" class="nav-item {% if request.endpoint=='models_page' %}active{% endif %}"><span>△</span> Models & evaluation</a>
+      <a href="{{ url_for('detection') }}" class="nav-item {% if request.endpoint=='detection' %}active{% endif %}"><span>⌕</span> Threat detection</a>
+      <a href="{{ url_for('simulation') }}" class="nav-item {% if request.endpoint=='simulation' %}active{% endif %}"><span>▶</span> Safe simulation</a>
+      <a class="nav-label">WORKSPACE</a>
+      <a href="{{ url_for('reports') }}" class="nav-item {% if request.endpoint=='reports' %}active{% endif %}"><span>▤</span> Reports</a>
+      <a href="{{ url_for('profile') }}" class="nav-item {% if request.endpoint=='profile' %}active{% endif %}"><span>◎</span> Profile</a>
+      <a href="{{ url_for('settings') }}" class="nav-item {% if request.endpoint=='settings' %}active{% endif %}"><span>⚙</span> Settings</a>
+      <a href="{{ url_for('help_page') }}" class="nav-item {% if request.endpoint=='help_page' %}active{% endif %}"><span>?</span> Help & guide</a>
+    </nav>
+    <div class="sidebar-foot"><div class="avatar">{{ (identity.display_name or 'A')[0]|upper }}</div><div class="identity"><b>{{ identity.display_name }}</b><small>{{ identity.email }}</small></div><a href="{{ url_for('logout') }}" class="logout" title="Sign out">↗</a></div>
+  </aside>
+  <main class="main-area">
+    <header class="topbar"><div class="breadcrumbs"><span>SECURITY WORKSPACE</span><b>/</b><strong>{% block crumb %}Overview{% endblock %}</strong></div><div class="top-actions"><span class="model-badge"><span class="status-dot"></span> Models online</span><a href="{{ url_for('help_page') }}" class="icon-button">?</a></div></header>
+    <div class="page-wrap">
+      {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack">{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}<button onclick="this.parentElement.remove()">×</button></div>{% endfor %}</div>{% endif %}{% endwith %}
+      {% block content %}{% endblock %}
+    </div>
+    <footer class="app-footer"><span>Defensive analytics · offline benchmark + safe local simulation</span><b>Developed by Mohammad Tashfeen</b></footer>
+  </main>
+</div>
+{% else %}
+  {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="public-flashes">{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}<button onclick="this.parentElement.remove()">×</button></div>{% endfor %}</div>{% endif %}{% endwith %}
+  {% block public_content %}{% endblock %}
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+*.log
+instance/*.db
+uploads/*.csv
+outputs/tmp/
+.DS_Store
+
+# Keep trained artifacts, screenshots, reports, and curated data in this portfolio project.
