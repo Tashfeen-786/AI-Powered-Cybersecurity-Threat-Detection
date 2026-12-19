@@ -43,6 +43,37 @@ def test_state_changing_api_requires_csrf():
     assert c.post("/api/simulation/run", json={"scenario": "login", "count": 2}, headers=headers(c)).status_code == 200
 
 
+def test_health_probe_does_not_load_model_artifacts(monkeypatch):
+    import app as app_module
+
+    def unexpected_model_load():
+        raise AssertionError("Render /health must not load ML model artifacts")
+
+    monkeypatch.setattr(app_module, "safe_engine", unexpected_model_load)
+    response = client().get("/health")
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "ok"
+
+
+def test_login_simulation_does_not_load_network_models(monkeypatch):
+    import app as app_module
+
+    def unexpected_model_load():
+        raise AssertionError("Rule-based login simulation must not load network models")
+
+    monkeypatch.setattr(app_module, "safe_engine", unexpected_model_load)
+    c = client()
+    response = c.post(
+        "/api/simulation/run",
+        json={"scenario": "login", "count": 5},
+        headers=headers(c),
+    )
+    assert response.status_code == 200
+    result = response.get_json()
+    assert len(result["results"]) == 5
+    assert len(result["alert_ids"]) == 1
+
+
 def test_predict_rejects_invalid_payloads():
     c = client()
     h = headers(c)
