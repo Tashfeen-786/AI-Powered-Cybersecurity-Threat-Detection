@@ -92,7 +92,7 @@ def test_hosted_retraining_is_disabled(monkeypatch):
 def test_alert_status_validation():
     c = client()
     h = headers(c)
-    c.post("/api/simulation/run", json={"scenario": "login", "count": 3}, headers=h)
+    c.post("/api/simulation/run", json={"scenario": "login", "count": 5}, headers=h)
     rows = c.get("/api/alerts").get_json()
     assert rows
     alert_id = rows[0]["alert_id"]
