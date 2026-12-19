@@ -26,13 +26,15 @@ class DetectionEngine:
         self.reload()
 
     def reload(self) -> None:
-        required = ["preprocessor.joblib", "random_forest_binary.joblib", "logistic_regression_binary.joblib", "random_forest_category.joblib", "isolation_forest.joblib", "metadata.json"]
+        required = ["preprocessor.joblib", "random_forest_binary.joblib", "random_forest_category.joblib", "isolation_forest.joblib", "metadata.json"]
         missing = [p for p in required if not (self.model_dir / p).exists()]
         if missing:
             raise ModelNotReady("Model artifacts missing: " + ", ".join(missing) + ". Run python scripts/train_models.py")
         self.preprocessor = joblib.load(self.model_dir / "preprocessor.joblib")
         self.rf = joblib.load(self.model_dir / "random_forest_binary.joblib")
-        self.logreg = joblib.load(self.model_dir / "logistic_regression_binary.joblib")
+        # Loaded only when explicitly requested. The hosted API defaults to
+        # Random Forest, so don't keep this unused model resident on Free tier.
+        self.logreg = None
         self.category_model = joblib.load(self.model_dir / "random_forest_category.joblib")
         self.isolation = joblib.load(self.model_dir / "isolation_forest.joblib")
         self.metadata = json.loads((self.model_dir / "metadata.json").read_text(encoding="utf-8"))
@@ -72,7 +74,17 @@ class DetectionEngine:
         valid = self.validate_event(event)
         frame = pd.DataFrame([valid], columns=FEATURE_NAMES)
         transformed = self.preprocessor.transform(model_features(frame))
-        model = self.rf if model_name == "Random Forest" else self.logreg
+        if model_name == "Random Forest":
+            model = self.rf
+        elif model_name == "Logistic Regression":
+            if self.logreg is None:
+                path = self.model_dir / "logistic_regression_binary.joblib"
+                if not path.exists():
+                    raise ModelNotReady("Logistic Regression artifact is missing.")
+                self.logreg = joblib.load(path)
+            model = self.logreg
+        else:
+            raise ValueError("Unsupported model: choose Random Forest or Logistic Regression")
         prediction = str(model.predict(transformed)[0])
         probabilities = model.predict_proba(transformed)[0]
         confidence = float(np.max(probabilities))
