@@ -99,7 +99,7 @@ def login_events(count: int = 8) -> tuple[list[dict[str, Any]], str, bool]:
     return rows, "Synthetic login events use anonymized identifiers and a transparent rule: failed_login_count >= 4 or login_frequency >= 12 triggers investigation.", True
 
 
-def run_scenario(engine: DetectionEngine, scenario: str, count: int = 8) -> dict[str, Any]:
+def run_scenario(engine: DetectionEngine | None, scenario: str, count: int = 8) -> dict[str, Any]:
     if scenario == "login":
         events, description, synthetic = login_events(count)
         results = []
