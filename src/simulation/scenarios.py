@@ -9,18 +9,18 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-import numpy as np
 import pandas as pd
 
-from src.data.nsl_kdd import FEATURE_NAMES, load_splits, model_features
+from src.data.nsl_kdd import FEATURE_NAMES, load_nsl_kdd
 from src.detection.engine import DetectionEngine
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _base_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
-    return load_splits(ROOT / "data" / "raw")
+def _base_rows() -> pd.DataFrame:
+    return load_nsl_kdd(ROOT / "data" / "raw" / "KDDTrain+.txt")
 
 
 def _as_event(row: pd.Series, event_id: str, source_type: str) -> dict[str, Any]:
@@ -32,20 +32,20 @@ def _as_event(row: pd.Series, event_id: str, source_type: str) -> dict[str, Any]
 
 
 def network_events(scenario: str, count: int = 8) -> tuple[list[dict[str, Any]], str, bool]:
-    train, test = _base_rows()
-    rng = np.random.default_rng(42)
+    train = _base_rows()
+    run_id = uuid4().hex[:10].upper()
     if scenario == "normal":
         pool = train[train["attack_category"] == "Normal"]
         desc = "Normal baseline connections sampled from NSL-KDD normal traffic."
         source = "NSL-KDD labelled benchmark — offline"
         synthetic = False
     elif scenario == "dos":
-        pool = pd.concat([train[train["attack_category"] == "DoS"], test[test["attack_category"] == "DoS"]])
+        pool = train[train["attack_category"] == "DoS"]
         desc = "DoS-like labelled records from the offline NSL-KDD benchmark; no traffic is generated."
         source = "NSL-KDD DoS-labelled records — offline"
         synthetic = False
     elif scenario == "probe":
-        pool = pd.concat([train[train["attack_category"] == "Probe"], test[test["attack_category"] == "Probe"]])
+        pool = train[train["attack_category"] == "Probe"]
         desc = "Probe/scanning-labelled records from the offline NSL-KDD benchmark."
         source = "NSL-KDD Probe-labelled records — offline"
         synthetic = False
@@ -79,7 +79,7 @@ def network_events(scenario: str, count: int = 8) -> tuple[list[dict[str, Any]],
         selected = pool.sample(n=count, random_state=42)
     else:
         selected = pool.sample(n=count, replace=True, random_state=42)
-    events = [_as_event(row, f"SIM-{scenario.upper()}-{i+1:03d}", source) for i, (_, row) in enumerate(selected.iterrows())]
+    events = [_as_event(row, f"SIM-{scenario.upper()}-{run_id}-{i+1:03d}", source) for i, (_, row) in enumerate(selected.iterrows())]
     return events, desc, synthetic
 
 
@@ -91,7 +91,7 @@ def login_events(count: int = 8) -> tuple[list[dict[str, Any]], str, bool]:
         frequency = [1, 2, 1, 3, 18, 27, 4, 1][i % 8]
         outcome = "denied" if failed >= 4 else "success"
         rows.append({
-            "event_id": f"SIM-LOGIN-{i+1:03d}", "timestamp": (now - timedelta(minutes=i * 3)).isoformat(),
+            "event_id": f"SIM-LOGIN-{uuid4().hex[:10].upper()}-{i+1:03d}", "timestamp": (now - timedelta(minutes=i * 3)).isoformat(),
             "user_id": f"demo-user-{(i % 3) + 1}", "failed_login_count": failed,
             "login_frequency": frequency, "source_category": "synthetic-private-range",
             "outcome": outcome, "source_type": "Synthetic safe login scenario — no passwords collected",

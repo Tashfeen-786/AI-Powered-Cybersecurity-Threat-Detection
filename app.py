@@ -1,8 +1,10 @@
 """Flask web application for the defensive AI cybersecurity demonstration."""
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import secrets
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -21,8 +23,11 @@ from src.simulation.scenarios import run_scenario
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(ROOT / "templates"), static_folder=str(ROOT / "static"))
 app.config.update(
-    SECRET_KEY=os.getenv("SECRET_KEY", "local-demo-secret-change-me"),
+    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
     DATABASE_PATH=os.getenv("DATABASE_PATH", str(ROOT / "instance" / "security.db")),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes"},
     MAX_CONTENT_LENGTH=8 * 1024 * 1024,
 )
 db.init_db(app.config["DATABASE_PATH"])
@@ -39,14 +44,43 @@ def evaluation_report(): return _read_json(ROOT / "outputs" / "reports" / "model
 def current_identity():
     return session.get("user") or ({"display_name": "Mohammad Tashfeen", "email": "Guest demonstration", "guest": True} if session.get("guest") else None)
 
+def hosted_runtime() -> bool:
+    return os.getenv("RENDER", "").strip().lower() == "true" or bool(os.getenv("RENDER_SERVICE_ID"))
+
+
+def csrf_token() -> str:
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
 @app.context_processor
 def inject_globals():
-    return {"identity": current_identity(), "active_page": request.endpoint or "", "developer_credit": "Developed by Mohammad Tashfeen", "model_meta": model_metadata()}
+    return {"identity": current_identity(), "active_page": request.endpoint or "",
+            "developer_credit": "Developed by Mohammad Tashfeen", "model_meta": model_metadata(),
+            "csrf_token": csrf_token(), "model_training_enabled": not hosted_runtime()}
+
 
 @app.before_request
 def before_request():
-    # A deliberately local-only app: no external account or telemetry calls are made.
-    pass
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        expected = session.get("_csrf_token", "")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+        if not expected or not supplied or not hmac.compare_digest(str(expected), str(supplied)):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "CSRF validation failed. Refresh the page and try again."}), 400
+            return "CSRF validation failed. Refresh the page and try again.", 400
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
 
 
 def app_access(view):
@@ -60,8 +94,11 @@ def app_access(view):
 
 
 def safe_engine():
-    try: return get_engine()
-    except ModelNotReady: return None
+    try:
+        return get_engine()
+    except Exception:
+        app.logger.exception("Threat-detection model could not be loaded")
+        return None
 
 @app.route("/")
 def home():
@@ -112,11 +149,14 @@ def dashboard():
 @app.route("/datasets")
 @app_access
 def datasets():
+    summary = _read_json(ROOT / "outputs" / "reports" / "dataset_summary.json", {"train": {}, "test": {}})
     try:
-        train, test = load_splits(ROOT / "data" / "raw")
-        summary = {"train": dataset_summary(train, "KDDTrain+", "NSL-KDD / UNB CIC"), "test": dataset_summary(test, "KDDTest+", "NSL-KDD / UNB CIC")}
-        preview = train.head(8)[FEATURE_NAMES + ["label", "attack_category"]].to_dict(orient="records")
-    except Exception as exc: summary = {}; preview = []; flash(str(exc), "error")
+        preview_frame = pd.read_csv(ROOT / "data" / "processed" / "nsl_kdd_preview.csv", nrows=8)
+        preview = preview_frame.reindex(columns=FEATURE_NAMES + ["label", "attack_category", "binary_label"]).to_dict(orient="records")
+    except Exception:
+        preview = []
+        app.logger.exception("Could not load the compact dataset preview")
+        flash("The compact dataset preview is unavailable.", "warning")
     conn = db.get_conn(app.config["DATABASE_PATH"])
     uploads = conn.execute("SELECT * FROM dataset_uploads ORDER BY id DESC").fetchall()
     conn.close()
@@ -136,8 +176,11 @@ def models_page():
 @app_access
 def detection():
     try:
-        train, _ = load_splits(ROOT / "data" / "raw"); sample = train[FEATURE_NAMES].iloc[0].to_dict()
-    except Exception: sample = {}
+        sample_frame = pd.read_csv(ROOT / "data" / "processed" / "nsl_kdd_preview.csv", nrows=1)
+        sample = sample_frame[FEATURE_NAMES].iloc[0].to_dict()
+    except Exception:
+        sample = {}
+        app.logger.exception("Could not load the compact detection example")
     return render_template("detection.html", feature_names=FEATURE_NAMES, sample=sample)
 
 @app.route("/anomaly")
@@ -182,7 +225,9 @@ def help_page(): return render_template("help.html")
 
 @app.get("/health")
 def health():
-    meta=model_metadata(); return jsonify({"status":"ok", "model_ready": bool(meta.get("metrics")), "application":"AI-Powered Cybersecurity Threat Detection System"})
+    ready = safe_engine() is not None
+    return jsonify({"status": "ok" if ready else "degraded", "model_ready": ready,
+                    "application": "AI-Powered Cybersecurity Threat Detection System"}), (200 if ready else 503)
 
 @app.get("/api/summary")
 @app_access
@@ -192,7 +237,7 @@ def api_summary(): return jsonify(db.dashboard_metrics())
 @app_access
 def api_predict():
     payload=request.get_json(silent=True)
-    if not payload: return jsonify({"error":"Request body must be valid JSON."}), 400
+    if not isinstance(payload, dict): return jsonify({"error":"Request body must be a JSON object."}), 400
     engine=safe_engine()
     if engine is None: return jsonify({"error":"Model artifacts are not ready. Run training first."}), 503
     try: result=engine.predict(payload)
@@ -206,7 +251,15 @@ def api_predict():
 @app.post("/api/simulation/run")
 @app_access
 def api_simulation_run():
-    payload=request.get_json(silent=True) or {}; scenario=payload.get("scenario", "normal"); count=min(max(int(payload.get("count", 8)), 1), 30)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Request body must be a JSON object."}), 400
+    scenario = payload.get("scenario", "normal")
+    if scenario not in {"normal", "high_frequency", "dos", "probe", "anomaly", "login"}:
+        return jsonify({"error": "Unsupported simulation scenario."}), 422
+    count = payload.get("count", 8)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 30:
+        return jsonify({"error": "Simulation count must be an integer from 1 to 30."}), 422
     engine=safe_engine()
     if engine is None: return jsonify({"error":"Model artifacts are not ready."}), 503
     try: run=run_scenario(engine, scenario, count)
@@ -236,7 +289,8 @@ def api_upload():
     if not file or not file.filename: return jsonify({"error":"Choose a CSV file."}),400
     name=secure_filename(file.filename)
     if not name.lower().endswith(".csv"): return jsonify({"error":"Only CSV uploads are accepted for this demo."}),422
-    dest=ROOT/"uploads"/name; file.save(dest)
+    dest = ROOT / "uploads" / f"{secrets.token_hex(8)}-{name}"
+    file.save(dest)
     try:
         frame=pd.read_csv(dest, nrows=50000)
         cols={str(c).strip().lower() for c in frame.columns}; expected=set(FEATURE_NAMES)
@@ -245,11 +299,16 @@ def api_upload():
         status="validated" if valid else "rejected"
         conn=db.get_conn(app.config["DATABASE_PATH"]); conn.execute("INSERT INTO dataset_uploads(filename,rows,columns_count,validation_status,notes,created_at) VALUES (?,?,?,?,?,?)",(name,len(frame),len(frame.columns),status,notes,db.now())); conn.commit(); conn.close()
         return jsonify({"filename":name,"rows":len(frame),"columns":len(frame.columns),"status":status,"notes":notes})
-    except Exception as exc: return jsonify({"error":f"Could not inspect CSV: {exc}"}),422
+    except Exception:
+        dest.unlink(missing_ok=True)
+        app.logger.exception("Could not inspect uploaded CSV")
+        return jsonify({"error": "Could not inspect the uploaded CSV. Check its encoding and column structure."}), 422
 
 @app.post("/api/model/train")
 @app_access
 def api_model_train():
+    if hosted_runtime():
+        return jsonify({"status": "disabled", "message": "Model retraining is disabled on the Render Free demo instance to protect memory and availability. Train and validate locally, then deploy reviewed model artifacts."}), 403
     try:
         proc=subprocess.run([sys.executable, str(ROOT/"scripts"/"train_models.py")], cwd=ROOT, capture_output=True, text=True, timeout=900)
         if proc.returncode != 0: return jsonify({"status":"error","log":proc.stderr[-4000:]}),500
