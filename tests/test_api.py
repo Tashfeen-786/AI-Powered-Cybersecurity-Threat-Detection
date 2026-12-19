@@ -1,11 +1,13 @@
 from pathlib import Path
 import re
 import sys
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app import app
+from src import db
 from src.data.nsl_kdd import FEATURE_NAMES, load_nsl_kdd
 
 
@@ -92,9 +94,23 @@ def test_hosted_retraining_is_disabled(monkeypatch):
 def test_alert_status_validation():
     c = client()
     h = headers(c)
-    c.post("/api/simulation/run", json={"scenario": "login", "count": 5}, headers=h)
+    # Seed a deterministic alert fixture. Alert-status validation should not
+    # depend on a probabilistic model decision made by a synthetic event.
+    alert_id = db.save_alert(
+        {
+            "event_id": f"TEST-ALERT-{uuid4().hex}",
+            "timestamp": db.now(),
+            "threat_category": "Test fixture",
+            "severity": "High",
+            "detection_source": "Automated test fixture",
+            "prediction": "Suspicious",
+            "anomaly_score": 0.95,
+            "reason": "Deterministic alert fixture for API validation.",
+            "recommended_action": "No operational action; this is test data.",
+        },
+        scenario="unit-test",
+    )
     rows = c.get("/api/alerts").get_json()
-    assert rows
-    alert_id = rows[0]["alert_id"]
+    assert any(row["alert_id"] == alert_id for row in rows)
     assert c.patch("/api/alerts/" + alert_id, json={"status": "Investigating"}, headers=h).status_code == 200
     assert c.patch("/api/alerts/" + alert_id, json={"status": "not-valid"}, headers=h).status_code == 422
