@@ -225,9 +225,29 @@ def help_page(): return render_template("help.html")
 
 @app.get("/health")
 def health():
+    """Lightweight process health check used by Render during deploys and restarts.
+
+    Do not load ML artifacts here: a health probe should confirm that Flask and
+    Gunicorn are accepting requests, not force all model files into memory.
+    Model readiness is reported separately by /ready and on-demand by inference
+    endpoints.
+    """
+    return jsonify({
+        "status": "ok",
+        "application": "AI-Powered Cybersecurity Threat Detection System",
+        "model_readiness": "checked separately at /ready",
+    }), 200
+
+
+@app.get("/ready")
+def readiness():
+    """Report whether the saved ML artifacts can be loaded for inference."""
     ready = safe_engine() is not None
-    return jsonify({"status": "ok" if ready else "degraded", "model_ready": ready,
-                    "application": "AI-Powered Cybersecurity Threat Detection System"}), (200 if ready else 503)
+    return jsonify({
+        "status": "ready" if ready else "degraded",
+        "model_ready": ready,
+        "application": "AI-Powered Cybersecurity Threat Detection System",
+    }), (200 if ready else 503)
 
 @app.get("/api/summary")
 @app_access
@@ -260,8 +280,12 @@ def api_simulation_run():
     count = payload.get("count", 8)
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 30:
         return jsonify({"error": "Simulation count must be an integer from 1 to 30."}), 422
-    engine=safe_engine()
-    if engine is None: return jsonify({"error":"Model artifacts are not ready."}), 503
+    # The login-behaviour scenario is a transparent rule-based demo and
+    # does not need the trained network models. Avoid loading their artifacts
+    # unless the selected scenario actually performs model inference.
+    engine = None if scenario == "login" else safe_engine()
+    if scenario != "login" and engine is None:
+        return jsonify({"error":"Model artifacts are not ready."}), 503
     try: run=run_scenario(engine, scenario, count)
     except (ValueError, FileNotFoundError) as exc: return jsonify({"error":str(exc)}), 422
     alert_ids=[]
