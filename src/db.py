@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timezone
+from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ def get_conn(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -80,7 +82,7 @@ def save_event(result: dict[str, Any], scenario: str | None = None) -> None:
 
 
 def save_alert(result: dict[str, Any], scenario: str | None = None) -> str:
-    alert_id = f"ALT-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')[:18]}"
+    alert_id = f"ALT-{uuid4().hex[:18].upper()}"
     conn = get_conn()
     conn.execute("""INSERT OR IGNORE INTO alerts(alert_id,event_id,timestamp,scenario,threat_category,severity,detection_source,prediction,anomaly_score,status,reason,recommended_action,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (alert_id, result.get("event_id"), result.get("timestamp", now()), scenario, result.get("threat_category"), result.get("severity"), result.get("detection_source"), result.get("prediction"), result.get("anomaly_score"), "New", result.get("reason"), result.get("recommended_action"), json.dumps(result, default=str), now()))
     conn.commit(); conn.close(); return alert_id

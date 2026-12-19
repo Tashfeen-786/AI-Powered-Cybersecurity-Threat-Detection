@@ -1,0 +1,7 @@
+-r requirements.txt
+matplotlib>=3.8,<4.0
+seaborn>=0.13,<1.0
+python-pptx>=0.6.23,<1.0
+Pillow>=10.0,<13.0
+pytest>=8.0,<9.0
+playwright>=1.45,<2.0

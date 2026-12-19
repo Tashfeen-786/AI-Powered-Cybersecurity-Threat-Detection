@@ -83,12 +83,12 @@ def clean_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def load_nsl_kdd(path: str | Path) -> pd.DataFrame:
-    """Load an NSL-KDD TXT split with its published 41-feature schema."""
+def load_nsl_kdd(path: str | Path, nrows: int | None = None) -> pd.DataFrame:
+    """Load an NSL-KDD TXT split; nrows supports bounded previews."""
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"Dataset file not found: {path}")
-    raw = pd.read_csv(path, header=None, names=ALL_COLUMNS)
+    raw = pd.read_csv(path, header=None, names=ALL_COLUMNS, nrows=nrows)
     return clean_frame(raw)
 
 
