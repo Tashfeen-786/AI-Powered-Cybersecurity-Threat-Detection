@@ -13,14 +13,58 @@ from uuid import uuid4
 
 import pandas as pd
 
-from src.data.nsl_kdd import FEATURE_NAMES, load_nsl_kdd
+from src.data.nsl_kdd import ALL_COLUMNS, FEATURE_NAMES, attack_category, clean_frame
 from src.detection.engine import DetectionEngine
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _base_rows() -> pd.DataFrame:
-    return load_nsl_kdd(ROOT / "data" / "raw" / "KDDTrain+.txt")
+# Keep only compact, stratified samples in memory. The raw NSL-KDD training file
+# is large enough that loading the full DataFrame alongside the model can exceed
+# the Render Free instance's 512 MiB memory limit.
+_SAMPLE_CACHE: dict[str, pd.DataFrame] = {}
+
+
+def _base_rows(category: str, max_rows: int = 2000) -> pd.DataFrame:
+    """Stream the benchmark and retain a bounded sample for one traffic class."""
+    cached = _SAMPLE_CACHE.get(category)
+    if cached is not None:
+        return cached
+
+    path = ROOT / "data" / "raw" / "KDDTrain+.txt"
+    if not path.exists():
+        raise FileNotFoundError(f"NSL-KDD training file not found: {path}")
+
+    reservoir = pd.DataFrame()
+    for chunk_index, raw_chunk in enumerate(
+        pd.read_csv(path, header=None, names=ALL_COLUMNS, chunksize=8192)
+    ):
+        raw_chunk["attack_category"] = raw_chunk["label"].map(attack_category)
+        matching = raw_chunk.loc[raw_chunk["attack_category"].eq(category)]
+        if matching.empty:
+            continue
+
+        # Cap each incoming batch before combining it with the existing sample.
+        if len(matching) > max_rows:
+            matching = matching.sample(n=max_rows, random_state=17 + chunk_index)
+        reservoir = (
+            matching.copy()
+            if reservoir.empty
+            else pd.concat((reservoir, matching), ignore_index=True)
+        )
+        if len(reservoir) > max_rows:
+            reservoir = reservoir.sample(
+                n=max_rows, random_state=101 + chunk_index
+            ).reset_index(drop=True)
+
+    if reservoir.empty:
+        raise ValueError(f"No NSL-KDD records found for category: {category}")
+
+    sample = clean_frame(reservoir).reset_index(drop=True)
+    if sample.empty:
+        raise ValueError(f"No usable NSL-KDD records found for category: {category}")
+    _SAMPLE_CACHE[category] = sample
+    return sample
 
 
 def _as_event(row: pd.Series, event_id: str, source_type: str) -> dict[str, Any]:
@@ -32,7 +76,16 @@ def _as_event(row: pd.Series, event_id: str, source_type: str) -> dict[str, Any]
 
 
 def network_events(scenario: str, count: int = 8) -> tuple[list[dict[str, Any]], str, bool]:
-    train = _base_rows()
+    category = {
+        "normal": "Normal",
+        "dos": "DoS",
+        "probe": "Probe",
+        "high_frequency": "Normal",
+        "anomaly": "Normal",
+    }.get(scenario)
+    if category is None:
+        raise ValueError("Unknown network scenario")
+    train = _base_rows(category)
     run_id = uuid4().hex[:10].upper()
     if scenario == "normal":
         pool = train[train["attack_category"] == "Normal"]
